@@ -8,7 +8,7 @@ import {
   EventCategory,
   ThemeMode,
 } from './types';
-import { loadLocalData, loadSettings, saveLocalData, saveSettings } from './lib/storage';
+import { loadLocalData, loadSettings, normalizeSnapshot, saveLocalData, saveSettings } from './lib/storage';
 import {
   addDays,
   buildMonthGrid,
@@ -116,7 +116,7 @@ export function App() {
       if (!active) return;
       if (res.ok && res.snapshot) {
         if (new Date(res.snapshot.updatedAt).getTime() > new Date(data.updatedAt).getTime()) {
-          setData(res.snapshot);
+          setData(normalizeSnapshot(res.snapshot));
           setSyncStatus('Buluttan güncel takvim çekildi ✓');
         }
       }
@@ -126,6 +126,16 @@ export function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const activeTerm = useMemo(
+    () => data.terms.find((t) => t.id === data.activeTermId) ?? data.terms[0],
+    [data.terms, data.activeTermId]
+  );
+
+  const activeTermCourses = useMemo(
+    () => data.courses.filter((c) => c.termId === data.activeTermId),
+    [data.courses, data.activeTermId]
+  );
 
   const courseMap = useMemo(() => {
     const map = new Map<string, CourseProfile>();
@@ -255,7 +265,7 @@ export function App() {
     setSyncStatus('Buluttan çekiliyor...');
     const res = await pullSnapshotFromSupabase(settings.supabase);
     if (res.ok && res.snapshot) {
-      setData(res.snapshot);
+      setData(normalizeSnapshot(res.snapshot));
       setSyncStatus('Buluttan başarıyla yüklendi ✓');
     } else if (res.ok) {
       setSyncStatus('Bulutta henüz kayıt yok; önce "Buluta Gönder" yapın.');
@@ -339,9 +349,10 @@ export function App() {
             <button
               onClick={() => setCoursesModalOpen(true)}
               className="px-2.5 py-1.5 rounded-xl subtle text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85"
+              title="Dönem bazlı derslerimi yönet"
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Derslerim</span>
+              <span className="hidden sm:inline">{activeTerm?.name || 'Derslerim'}</span>
             </button>
 
             <button
@@ -505,7 +516,7 @@ export function App() {
 
             <span className="mx-1 opacity-30 hidden sm:inline">|</span>
 
-            {data.courses.map((c) => {
+            {activeTermCourses.map((c) => {
               const sw = getCourseColor(c.colorId);
               const active = filterCourseId === c.id;
               return (
@@ -738,7 +749,7 @@ export function App() {
       <DayDetailModal
         dateKey={selectedDayKey}
         events={selectedDayKey ? eventsByDate.get(selectedDayKey) ?? [] : []}
-        courses={data.courses}
+        courses={activeTermCourses}
         onClose={() => setSelectedDayKey(null)}
         onQuickAdd={handleSaveEvent}
         onEditEvent={(ev) => {
@@ -757,7 +768,7 @@ export function App() {
         open={eventModalOpen}
         initialDate={modalInitialDate}
         event={editingEvent}
-        courses={data.courses}
+        courses={activeTermCourses}
         onClose={() => setEventModalOpen(false)}
         onSave={handleSaveEvent}
         onDelete={handleDeleteEvent}
@@ -765,6 +776,8 @@ export function App() {
 
       <ImportModal
         open={importModalOpen}
+        activeTermId={data.activeTermId}
+        activeTermName={activeTerm?.name || 'Aktif Dönem'}
         courses={data.courses}
         onClose={() => setImportModalOpen(false)}
         onImportComplete={(newEvents, updatedCourses) => {
@@ -778,8 +791,37 @@ export function App() {
 
       <CoursesModal
         open={coursesModalOpen}
+        terms={data.terms}
+        activeTermId={data.activeTermId}
         courses={data.courses}
         onClose={() => setCoursesModalOpen(false)}
+        onSelectActiveTerm={(termId) => {
+          setFilterCourseId('all');
+          updateData((prev) => ({ ...prev, activeTermId: termId }));
+        }}
+        onAddTerm={(termName) => {
+          const id = `term-${Date.now()}`;
+          setFilterCourseId('all');
+          updateData((prev) => ({
+            ...prev,
+            terms: [...prev.terms, { id, name: termName }],
+            activeTermId: id,
+          }));
+        }}
+        onDeleteTerm={(termId) => {
+          updateData((prev) => {
+            if (prev.terms.length <= 1) return prev;
+            const remainingTerms = prev.terms.filter((t) => t.id !== termId);
+            const nextActive =
+              prev.activeTermId === termId ? remainingTerms[0].id : prev.activeTermId;
+            return {
+              ...prev,
+              terms: remainingTerms,
+              activeTermId: nextActive,
+              courses: prev.courses.filter((c) => c.termId !== termId),
+            };
+          });
+        }}
         onUpdateCourses={(updatedCourses) => {
           updateData((prev) => ({ ...prev, courses: updatedCourses }));
         }}
@@ -795,7 +837,7 @@ export function App() {
         onPushCloud={handleManualPush}
         onPullCloud={handleManualPull}
         onRestoreJson={(restored) => {
-          setData({ ...restored, updatedAt: new Date().toISOString() });
+          setData(normalizeSnapshot({ ...restored, updatedAt: new Date().toISOString() }));
           setSyncStatus('JSON yedeği geri yüklendi ✓');
         }}
       />

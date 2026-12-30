@@ -11,8 +11,14 @@ export type EventCategory =
   | 'is'
   | 'kisisel';
 
+export interface AcademicTerm {
+  id: string;
+  name: string; // Örn: 2026-2027 Güz, 2026-2027 Bahar
+}
+
 export interface CourseProfile {
   id: string;
+  termId: string; // Bağlı olduğu akademik dönem
   code: string; // Örn: MM301, FIZ102
   name: string; // Örn: Akışkanlar Mekaniği
   colorId: string; // Ders rengi palet ID'si
@@ -81,6 +87,8 @@ export interface AppSettings {
 export interface AppDataSnapshot {
   version: number;
   updatedAt: string;
+  terms: AcademicTerm[];
+  activeTermId: string;
   courses: CourseProfile[];
   events: CalendarEvent[];
 }

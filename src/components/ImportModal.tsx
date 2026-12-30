@@ -34,6 +34,8 @@ import {
 
 interface ImportModalProps {
   open: boolean;
+  activeTermId: string;
+  activeTermName: string;
   courses: CourseProfile[];
   onClose: () => void;
   onImportComplete: (newEvents: CalendarEvent[], updatedCourses: CourseProfile[]) => void;
@@ -41,6 +43,8 @@ interface ImportModalProps {
 
 export const ImportModal: React.FC<ImportModalProps> = ({
   open,
+  activeTermId,
+  activeTermName,
   courses,
   onClose,
   onImportComplete,
@@ -176,8 +180,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       ? extractUserCoursesFromText(userCourseText)
       : [];
 
+    const activeTermCourses = courses.filter((c) => c.termId === activeTermId);
     const savedAsExtracted: ExtractedUserCourse[] = useSavedCourses
-      ? courses.map((c) => ({
+      ? activeTermCourses.map((c) => ({
           code: c.code,
           name: c.name,
           instructor: c.instructorInitials,
@@ -189,7 +194,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     const { autoMatched: auto, ambiguousGroups: amb } = matchScheduleWithUserCourses(
       rows,
       combinedFilter,
-      courses
+      activeTermCourses
     );
 
     if (auto.length === 0 && amb.length === 0) {
@@ -239,17 +244,22 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     const now = new Date().toISOString();
 
     const newEvents: CalendarEvent[] = finalRows.map((row) => {
-      // Mevcut dersi bul veya yeni ders profili oluştur + seçilen hocayı kaydet!
+      // Aktif dönemdeki dersi bul veya aktif döneme yeni ders profili oluştur + seçilen hocayı kaydet!
       let course = updatedCourses.find(
         (c) =>
-          (row.courseCode && normalizeCode(c.code) === normalizeCode(row.courseCode)) ||
-          normalizeText(c.name) === normalizeText(row.courseName)
+          c.termId === activeTermId &&
+          ((row.courseCode && normalizeCode(c.code) === normalizeCode(row.courseCode)) ||
+            normalizeText(c.name) === normalizeText(row.courseName))
       );
 
       if (!course && (row.courseCode || row.courseName)) {
-        const nextColor = pickNextCourseColorId(updatedCourses.map((c) => c.colorId));
+        const termUsedColors = updatedCourses
+          .filter((c) => c.termId === activeTermId)
+          .map((c) => c.colorId);
+        const nextColor = pickNextCourseColorId(termUsedColors);
         course = {
           id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          termId: activeTermId,
           code: row.courseCode,
           name: row.courseName,
           colorId: nextColor,
@@ -420,7 +430,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   checked={useSavedCourses}
                   onChange={(e) => setUseSavedCourses(e.target.checked)}
                 />
-                <span>Kayıtlı ders profilimdeki dersleri ({courses.length} ders) otomatik filtrele</span>
+                <span>
+                  <strong>{activeTermName}</strong> dönemindeki kayıtlı derslerimi (
+                  {courses.filter((c) => c.termId === activeTermId).length} ders) otomatik filtrele
+                </span>
               </label>
               <textarea
                 rows={3}

@@ -1,34 +1,63 @@
 import React, { useState } from 'react';
-import { CourseProfile } from '../types';
+import { AcademicTerm, CourseProfile } from '../types';
 import { COURSE_PALETTE, getCourseColor, pickNextCourseColorId } from '../lib/colors';
-import { X, Plus, Trash2, BookOpen } from 'lucide-react';
+import { X, Plus, Trash2, BookOpen, CalendarRange, Check } from 'lucide-react';
 
 interface CoursesModalProps {
   open: boolean;
+  terms: AcademicTerm[];
+  activeTermId: string;
   courses: CourseProfile[];
   onClose: () => void;
+  onSelectActiveTerm: (termId: string) => void;
+  onAddTerm: (name: string) => void;
+  onDeleteTerm: (termId: string) => void;
   onUpdateCourses: (courses: CourseProfile[]) => void;
 }
 
 export const CoursesModal: React.FC<CoursesModalProps> = ({
   open,
+  terms,
+  activeTermId,
   courses,
   onClose,
+  onSelectActiveTerm,
+  onAddTerm,
+  onDeleteTerm,
   onUpdateCourses,
 }) => {
+  const [newTermName, setNewTermName] = useState('');
+  const [showNewTermInput, setShowNewTermInput] = useState(false);
+
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [instructor, setInstructor] = useState('');
   const [section, setSection] = useState('');
-  const [colorId, setColorId] = useState(() => pickNextCourseColorId(courses.map((c) => c.colorId)));
+
+  const termCourses = courses.filter((c) => c.termId === activeTermId);
+  const [colorId, setColorId] = useState(() =>
+    pickNextCourseColorId(termCourses.map((c) => c.colorId))
+  );
 
   if (!open) return null;
 
-  const handleAdd = (e: React.FormEvent) => {
+  const activeTerm = terms.find((t) => t.id === activeTermId) ?? terms[0];
+
+  const handleCreateTerm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newTermName.trim();
+    if (!clean) return;
+    onAddTerm(clean);
+    setNewTermName('');
+    setShowNewTermInput(false);
+  };
+
+  const handleAddCourse = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     const next: CourseProfile = {
       id: `c-${Date.now()}`,
+      termId: activeTermId,
       code: code.trim().toUpperCase(),
       name: name.trim(),
       colorId,
@@ -41,39 +70,129 @@ export const CoursesModal: React.FC<CoursesModalProps> = ({
     setName('');
     setInstructor('');
     setSection('');
-    setColorId(pickNextCourseColorId(updated.map((c) => c.colorId)));
+    const updatedTermCourses = updated.filter((c) => c.termId === activeTermId);
+    setColorId(pickNextCourseColorId(updatedTermCourses.map((c) => c.colorId)));
   };
 
   const handleColorChange = (id: string, newColorId: string) => {
     onUpdateCourses(courses.map((c) => (c.id === id ? { ...c, colorId: newColorId } : c)));
   };
 
-  const handleDelete = (id: string) => {
+  const handleDeleteCourse = (id: string) => {
     onUpdateCourses(courses.filter((c) => c.id !== id));
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] p-0 sm:p-4">
-      <div className="surface w-full sm:max-w-xl rounded-t-2xl sm:rounded-2xl max-h-[90vh] overflow-y-auto p-5 space-y-4">
-        <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border-main)' }}>
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="surface w-full sm:max-w-xl rounded-t-3xl sm:rounded-2xl max-h-[90vh] overflow-y-auto p-5 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="flex items-center justify-between border-b pb-3"
+          style={{ borderColor: 'var(--border-main)' }}
+        >
           <h2 className="text-base font-semibold flex items-center gap-2">
             <BookOpen className="w-4 h-4" style={{ color: 'var(--accent-main)' }} />
-            Derslerim, Renkler &amp; Hoca Profili
+            Derslerim — Dönem Bazlı Yönetim
           </h2>
           <button onClick={onClose} className="p-1.5 rounded-lg subtle">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Yeni Ders Ekle */}
-        <form onSubmit={handleAdd} className="rounded-xl p-3.5 subtle space-y-3 text-xs">
-          <div className="font-semibold">Yeni Ders Ekle</div>
+        {/* Dönem Seçici & Yeni Dönem Ekleme */}
+        <div className="rounded-xl p-3.5 subtle space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold flex items-center gap-1.5">
+              <CalendarRange className="w-3.5 h-3.5" style={{ color: 'var(--accent-main)' }} />
+              Akademik Dönemler
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowNewTermInput((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold surface hover:opacity-85"
+              style={{ color: 'var(--accent-main)' }}
+            >
+              <Plus className="w-3 h-3" /> Yeni Dönem
+            </button>
+          </div>
+
+          {/* Dönem Sekmeleri */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {terms.map((t) => {
+              const active = t.id === activeTermId;
+              const count = courses.filter((c) => c.termId === t.id).length;
+              return (
+                <div
+                  key={t.id}
+                  className="inline-flex items-center rounded-xl border overflow-hidden"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-main)' : 'var(--bg-surface)',
+                    borderColor: active ? 'var(--accent-main)' : 'var(--border-main)',
+                    color: active ? '#fff' : 'var(--text-main)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectActiveTerm(t.id)}
+                    className="px-3 py-1.5 font-semibold inline-flex items-center gap-1.5"
+                  >
+                    {active && <Check className="w-3 h-3" />}
+                    <span>{t.name}</span>
+                    <span className="opacity-75 text-[10px]">({count})</span>
+                  </button>
+                  {terms.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteTerm(t.id)}
+                      title="Dönemi sil"
+                      className="px-1.5 py-1.5 hover:bg-black/15"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {showNewTermInput && (
+            <form onSubmit={handleCreateTerm} className="flex gap-2 pt-1">
+              <input
+                type="text"
+                autoFocus
+                value={newTermName}
+                onChange={(e) => setNewTermName(e.target.value)}
+                placeholder="Örn: 2026-2027 Bahar veya 2027 Yaz"
+                className="flex-1 rounded-lg px-3 py-1.5 surface outline-none text-xs"
+                style={{ color: 'var(--text-main)' }}
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-lg text-white font-semibold"
+                style={{ backgroundColor: 'var(--accent-main)' }}
+              >
+                Oluştur
+              </button>
+            </form>
+          )}
+        </div>
+
+        {/* Aktif Döneme Yeni Ders Ekle */}
+        <form onSubmit={handleAddCourse} className="rounded-xl p-3.5 subtle space-y-3 text-xs">
+          <div className="font-semibold">
+            <span style={{ color: 'var(--accent-main)' }}>{activeTerm?.name}</span> Dönemine Ders Ekle
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
               type="text"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              placeholder="Ders Kodu (Örn: MM301)"
+              placeholder="Ders Kodu (Örn: MM304)"
               className="rounded-lg px-2.5 py-1.5 surface outline-none"
               style={{ color: 'var(--text-main)' }}
             />
@@ -82,7 +201,7 @@ export const CoursesModal: React.FC<CoursesModalProps> = ({
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ders Adı (Örn: Termodinamik)"
+              placeholder="Ders Adı (Örn: Makina Elemanları II)"
               className="rounded-lg px-2.5 py-1.5 surface outline-none"
               style={{ color: 'var(--text-main)' }}
             />
@@ -90,7 +209,7 @@ export const CoursesModal: React.FC<CoursesModalProps> = ({
               type="text"
               value={instructor}
               onChange={(e) => setInstructor(e.target.value)}
-              placeholder="Hoca Baş Harfleri (Örn: A.K.)"
+              placeholder="Hoca Adı veya Baş Harfleri"
               className="rounded-lg px-2.5 py-1.5 surface outline-none"
               style={{ color: 'var(--text-main)' }}
             />
@@ -131,14 +250,17 @@ export const CoursesModal: React.FC<CoursesModalProps> = ({
           </div>
         </form>
 
-        {/* Mevcut Dersler */}
+        {/* Seçili Dönemin Dersleri */}
         <div className="space-y-2 text-xs">
-          {courses.length === 0 ? (
-            <p className="text-center py-4" style={{ color: 'var(--text-muted)' }}>
-              Henüz kayıtlı ders yok. Yukarıdan ekleyin veya içe aktarım sırasında otomatik oluşsun.
+          <div className="font-semibold" style={{ color: 'var(--text-muted)' }}>
+            {activeTerm?.name} Dersleri ({termCourses.length})
+          </div>
+          {termCourses.length === 0 ? (
+            <p className="text-center py-5 rounded-xl subtle" style={{ color: 'var(--text-muted)' }}>
+              Bu dönem için henüz ders eklenmedi. Yukarıdan ekleyebilir veya İçe Aktar ile ekran görüntüsünden çekebilirsiniz.
             </p>
           ) : (
-            courses.map((c) => {
+            termCourses.map((c) => {
               const sw = getCourseColor(c.colorId);
               return (
                 <div
@@ -170,7 +292,7 @@ export const CoursesModal: React.FC<CoursesModalProps> = ({
                     </select>
                     <button
                       type="button"
-                      onClick={() => handleDelete(c.id)}
+                      onClick={() => handleDeleteCourse(c.id)}
                       className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10"
                       title="Dersi sil"
                     >

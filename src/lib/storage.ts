@@ -1,4 +1,6 @@
-import { AppDataSnapshot, AppSettings, CalendarEvent, CourseProfile } from '../types';
+import { AcademicTerm, AppDataSnapshot, AppSettings, CalendarEvent, CourseProfile } from '../types';
+
+export const DEFAULT_TERM_ID = 'term-2026-2027-guz';
 
 const DATA_KEY = 'akademik_takvim_data_v2';
 const SETTINGS_KEY = 'akademik_takvim_settings_v1';
@@ -20,10 +22,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
 export function createSeedData(): AppDataSnapshot {
   const nowIso = new Date().toISOString();
 
+  const terms: AcademicTerm[] = [
+    { id: DEFAULT_TERM_ID, name: '2026-2027 Güz' },
+  ];
+
   // 2026-2027 Güz — Gazi Üniversitesi Makine Mühendisliği Gerçek Ders Profili
   const courses: CourseProfile[] = [
     {
       id: 'c-mm419',
+      termId: DEFAULT_TERM_ID,
       code: 'MM419',
       name: 'Ölçme ve Veri Değerlendirme',
       colorId: 'indigo',
@@ -32,6 +39,7 @@ export function createSeedData(): AppDataSnapshot {
     },
     {
       id: 'c-mm487',
+      termId: DEFAULT_TERM_ID,
       code: 'MM487',
       name: 'Plazma Teknolojileri',
       colorId: 'violet',
@@ -40,6 +48,7 @@ export function createSeedData(): AppDataSnapshot {
     },
     {
       id: 'c-mm303',
+      termId: DEFAULT_TERM_ID,
       code: 'MM303',
       name: 'Makina Elemanları I',
       colorId: 'emerald',
@@ -48,6 +57,7 @@ export function createSeedData(): AppDataSnapshot {
     },
     {
       id: 'c-me426',
+      termId: DEFAULT_TERM_ID,
       code: 'ME426',
       name: 'System Dynamics',
       colorId: 'sky',
@@ -56,6 +66,7 @@ export function createSeedData(): AppDataSnapshot {
     },
     {
       id: 'c-math201',
+      termId: DEFAULT_TERM_ID,
       code: 'MATH201',
       name: 'Differential Equations',
       colorId: 'amber',
@@ -64,6 +75,7 @@ export function createSeedData(): AppDataSnapshot {
     },
     {
       id: 'c-me309',
+      termId: DEFAULT_TERM_ID,
       code: 'ME309',
       name: 'Heat Transfer',
       colorId: 'rose',
@@ -72,6 +84,7 @@ export function createSeedData(): AppDataSnapshot {
     },
     {
       id: 'c-mm406',
+      termId: DEFAULT_TERM_ID,
       code: 'MM406',
       name: 'Hidrolik Makinalar',
       colorId: 'teal',
@@ -204,8 +217,40 @@ export function createSeedData(): AppDataSnapshot {
   ];
 
   return {
-    version: 2,
+    version: 3,
     updatedAt: nowIso,
+    terms,
+    activeTermId: DEFAULT_TERM_ID,
+    courses,
+    events,
+  };
+}
+
+export function normalizeSnapshot(raw: Partial<AppDataSnapshot>): AppDataSnapshot {
+  const terms: AcademicTerm[] =
+    Array.isArray(raw.terms) && raw.terms.length > 0
+      ? raw.terms
+      : [{ id: DEFAULT_TERM_ID, name: '2026-2027 Güz' }];
+
+  const activeTermId =
+    raw.activeTermId && terms.some((t) => t.id === raw.activeTermId)
+      ? raw.activeTermId
+      : terms[0].id;
+
+  const courses: CourseProfile[] = Array.isArray(raw.courses)
+    ? raw.courses.map((c) => ({
+        ...c,
+        termId: c.termId || activeTermId,
+      }))
+    : [];
+
+  const events: CalendarEvent[] = Array.isArray(raw.events) ? raw.events : [];
+
+  return {
+    version: 3,
+    updatedAt: raw.updatedAt || new Date().toISOString(),
+    terms,
+    activeTermId,
     courses,
     events,
   };
@@ -219,11 +264,11 @@ export function loadLocalData(): AppDataSnapshot {
       saveLocalData(seeded);
       return seeded;
     }
-    const parsed = JSON.parse(raw) as AppDataSnapshot;
+    const parsed = JSON.parse(raw) as Partial<AppDataSnapshot>;
     if (!Array.isArray(parsed.events) || !Array.isArray(parsed.courses)) {
       return createSeedData();
     }
-    return parsed;
+    return normalizeSnapshot(parsed);
   } catch {
     return createSeedData();
   }
