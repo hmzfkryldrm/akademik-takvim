@@ -352,7 +352,7 @@ export function App() {
               title="Dönem bazlı derslerimi yönet"
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{activeTerm?.name || 'Derslerim'}</span>
+              <span className="hidden sm:inline">Derslerim</span>
             </button>
 
             <button
