@@ -107,10 +107,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         setParsedRows(rows);
         setScheduleText(rows.map((r) => r.rawText).join('\n'));
       } else if (ext === 'pdf') {
-        setBusyMessage('PDF takvimi tarayıcıda ayrıştırılıyor...');
+        setBusyMessage('PDF takvimi 2D tablo geometrisiyle ayrıştırılıyor...');
         const rows = await parsePdfFile(file, defaultCategory);
         setParsedRows(rows);
-        setScheduleText(rows.map((r) => r.rawText).join('\n'));
+        setScheduleText(
+          rows
+            .map((r) =>
+              [r.courseCode, r.date, r.startTime, r.instructor, r.location].filter(Boolean).join(' | ')
+            )
+            .join('\n')
+        );
       } else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
         setBusyMessage('Takvim görseli yerel OCR ile okunuyor...');
         setOcrProgress(5);
@@ -167,8 +173,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const handleAnalyzeAndMatch = () => {
     setErrorMsg(null);
     const rows =
-      parsedRows.length > 0 && scheduleText.trim()
-        ? parseLinesToScheduleRows(scheduleText.split(/\r?\n/), defaultCategory)
+      parsedRows.length > 0
+        ? parsedRows
         : parseLinesToScheduleRows(scheduleText.split(/\r?\n/), defaultCategory);
 
     if (rows.length === 0) {
@@ -404,7 +410,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <textarea
                 rows={4}
                 value={scheduleText}
-                onChange={(e) => setScheduleText(e.target.value)}
+                onChange={(e) => {
+                  setScheduleText(e.target.value);
+                  setParsedRows([]);
+                }}
                 placeholder="Dosya seçtiğinizde satırlar buraya düşer. İsterseniz doğrudan tablo satırlarını da yapıştırabilirsiniz (Örn: MM301 Akışkanlar Mekaniği Final | 14.01.2027 | 10:00 | A.K. | Şube 1)"
                 className="w-full rounded-xl p-2.5 surface outline-none font-mono text-[11px]"
                 style={{ color: 'var(--text-main)' }}

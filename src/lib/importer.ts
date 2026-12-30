@@ -170,9 +170,18 @@ export function detectCategoryFromText(text: string, fallback: EventCategory): E
   return fallback;
 }
 
-function extractLocation(line: string): string | undefined {
-  const m = line.match(/\b((?:Amfi|Derslik|Salon|Lab|Sınıf|D|M|B|A)\s?[-.]?\s?[A-Z]?\d{2,4})\b/i);
-  return m ? m[1].trim() : undefined;
+function extractLocation(line: string, courseCode?: string): string | undefined {
+  let clean = line;
+  if (courseCode) {
+    clean = clean.replace(new RegExp(courseCode.replace(/([A-Z]+)(\d+)/, '$1\\s?[-–]?\\s?$2'), 'gi'), ' ');
+  }
+  // 1) Açık derslik/amfi/salon kelimesi varsa
+  const explicit = clean.match(/\b((?:Amfi|Derslik|Salon|Lab|Sınıf)\s?[-.]?\s?[A-Z]?\d{2,4}(?:\s*,\s*\d{2,4})*)\b/i);
+  if (explicit) return explicit[1].trim();
+  // 2) Satır sonunda 3 haneli derslik numaraları (Örn: "201", "201, 203, 214")
+  const trailingRooms = clean.match(/(?:^|\s)(\d{3}(?:\s*,\s*\d{3})*)\s*$/);
+  if (trailingRooms) return `Derslik ${trailingRooms[1].trim()}`;
+  return undefined;
 }
 
 /**
@@ -247,7 +256,7 @@ export function parseLinesToScheduleRows(lines: string[], defaultCategory: Event
       ? line.match(/\b([A-ZÇĞİÖŞÜ]{2,}(?:\s+[A-ZÇĞİÖŞÜ]{2,}){1,3})\s+(\d{3}(?:\s*,\s*\d{3})*)\b/)
       : null;
     const instructor = foundInst || upperNameMatch?.[1];
-    const location = extractLocation(line) || (upperNameMatch?.[2] ? `Derslik ${upperNameMatch[2]}` : undefined);
+    const location = extractLocation(line, foundCode || carryCode) || (upperNameMatch?.[2] ? `Derslik ${upperNameMatch[2]}` : undefined);
 
     // Satırda ne ders kodu ne de hoca/derslik bilgisi varsa başlık/gün satırıdır, atla
     if (!foundCode && !instructor) continue;
@@ -306,11 +315,12 @@ export async function parseExcelOrCsvFile(file: File, defaultCategory: EventCate
 }
 
 /**
- * PDF dosyasını tarayıcı içinde (pdfjs-dist) satır bazlı okur.
+ * PDF dosyasını tarayıcı içinde (pdfjs-dist) 2D tablo geometrisiyle okur.
+ * Dikeyde ortalanmış birleştirilmiş hücrelerdeki (merged cells) Tarih, Saat ve Ders Kodu
+ * öğelerini satırlara "yukarıdan en son geçen" değil, "Y koordinatına en yakın" mantığıyla bağlar.
  */
 export async function parsePdfFile(file: File, defaultCategory: EventCategory): Promise<ParsedScheduleRow[]> {
   const pdfjs = await import('pdfjs-dist');
-  // Vite ile uyumlu worker ayarı
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
     'pdfjs-dist/build/pdf.worker.min.mjs',
     import.meta.url
@@ -318,34 +328,209 @@ export async function parsePdfFile(file: File, defaultCategory: EventCategory): 
 
   const buffer = await file.arrayBuffer();
   const doc = await pdfjs.getDocument({ data: buffer }).promise;
-  const lines: string[] = [];
+  const rows: ParsedScheduleRow[] = [];
+  let rowIdx = 0;
+
+  interface PdfItem {
+    x: number;
+    y: number;
+    text: string;
+  }
 
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
-    // Y koordinatına göre aynı satırdaki metinleri birleştir
-    const lineBuckets = new Map<number, { x: number; text: string }[]>();
+    const items: PdfItem[] = [];
+
     for (const item of content.items) {
       if (!('str' in item) || !item.str.trim()) continue;
-      const y = Math.round((item.transform[5] as number) / 4) * 4;
-      const x = item.transform[4] as number;
-      const bucket = lineBuckets.get(y) ?? [];
-      bucket.push({ x, text: item.str.trim() });
-      lineBuckets.set(y, bucket);
+      items.push({
+        x: item.transform[4] as number,
+        y: item.transform[5] as number,
+        text: item.str.trim(),
+      });
     }
 
-    const sortedYs = Array.from(lineBuckets.keys()).sort((a, b) => b - a);
-    for (const y of sortedYs) {
-      const joined = lineBuckets
-        .get(y)!
-        .sort((a, b) => a.x - b.x)
-        .map((i) => i.text)
-        .join(' ');
-      if (joined.trim()) lines.push(joined);
+    if (items.length === 0) continue;
+
+    // 1) Sayfadaki tüm tarih ve saat öğelerini (x, y) konumlarıyla çıkar
+    const dateAnchors: { y: number; x: number; date: string }[] = [];
+    const timeAnchors: { y: number; x: number; startTime: string; endTime?: string }[] = [];
+
+    for (const it of items) {
+      const d = extractDateFromLine(it.text);
+      if (d) dateAnchors.push({ y: it.y, x: it.x, date: d });
+      const t = extractTimeFromLine(it.text);
+      if (t.startTime) timeAnchors.push({ y: it.y, x: it.x, startTime: t.startTime, endTime: t.endTime });
+    }
+
+    // Sayfa genel başlığından varsayılan kategori (Final / Vize) yakala
+    const pageTextSample = items.slice(0, 30).map((i) => i.text).join(' ');
+    const pageCategory = detectCategoryFromText(pageTextSample, defaultCategory);
+
+    // 2) Öğeleri Y koordinatına göre (±4px toleransla) görsel satırlara grupla
+    const sortedByY = [...items].sort((a, b) => b.y - a.y);
+    const visualLines: { y: number; items: PdfItem[]; text: string }[] = [];
+
+    for (const it of sortedByY) {
+      const existing = visualLines.find((vl) => Math.abs(vl.y - it.y) <= 4.5);
+      if (existing) {
+        existing.items.push(it);
+      } else {
+        visualLines.push({ y: it.y, items: [it], text: '' });
+      }
+    }
+
+    for (const vl of visualLines) {
+      vl.items.sort((a, b) => a.x - b.x);
+      vl.text = vl.items.map((i) => i.text).join(' ').replace(/\s+/g, ' ').trim();
+    }
+
+    // 3) Eğer sayfa birleştirilmiş hücreli sol-sütun tarih/saat tablosuysa
+    //    her satıra Y ekseninde EN YAKIN tarih ve saati ata
+    const dateAnchorsSorted = [...dateAnchors].sort((a, b) => b.y - a.y);
+    const timeAnchorsSorted = [...timeAnchors].sort((a, b) => b.y - a.y);
+
+    const findNearestDate = (y: number): string | null => {
+      if (dateAnchorsSorted.length === 0) return null;
+      let best = dateAnchorsSorted[0];
+      let bestDist = Math.abs(y - best.y);
+      for (const a of dateAnchorsSorted) {
+        const dist = Math.abs(y - a.y);
+        if (dist < bestDist) {
+          best = a;
+          bestDist = dist;
+        }
+      }
+      return best.date;
+    };
+
+    const findNearestTime = (y: number, targetDate: string): { startTime?: string; endTime?: string } => {
+      const sameDateTimes = timeAnchorsSorted.filter((ta) => findNearestDate(ta.y) === targetDate);
+      const pool = sameDateTimes.length > 0 ? sameDateTimes : timeAnchorsSorted;
+      if (pool.length === 0) return {};
+      let best = pool[0];
+      let bestDist = Math.abs(y - best.y);
+      for (const a of pool) {
+        const dist = Math.abs(y - a.y);
+        if (dist < bestDist) {
+          best = a;
+          bestDist = dist;
+        }
+      }
+      return { startTime: best.startTime, endTime: best.endTime };
+    };
+
+    // Ders kodu ankrajları (Sayfa 2'de dikey ortalanmış ders kodlarını hoca satırlarına bağlamak için)
+    const codeAnchors: { y: number; x: number; code: string; date: string; startTime: string }[] = [];
+    for (const vl of visualLines) {
+      const d = extractDateFromLine(vl.text) || findNearestDate(vl.y);
+      if (!d) continue;
+      const t = extractTimeFromLine(vl.text).startTime
+        ? extractTimeFromLine(vl.text)
+        : findNearestTime(vl.y, d);
+      // Satırdaki tüm ders kodlarını bul (ör. "MM303 / ME303" veya tek "MM303")
+      const codeMatches = vl.text.matchAll(/\b([A-ZÇĞİÖŞÜ]{2,5})\s?[-–]?\s?(\d{3,4}[A-Z]?)\b/g);
+      for (const m of codeMatches) {
+        const code = `${m[1]}${m[2]}`.toUpperCase();
+        // Sadece ders kodu sütunundaysa (veya satırda tekse) ankraj olarak kaydet
+        codeAnchors.push({ y: vl.y, x: vl.items[0]?.x || 0, code, date: d, startTime: t.startTime || '' });
+      }
+    }
+
+    const findNearestCodeInSlot = (y: number, date: string, startTime: string): string => {
+      const slotCodes = codeAnchors.filter(
+        (ca) => ca.date === date && (!startTime || !ca.startTime || ca.startTime === startTime)
+      );
+      if (slotCodes.length === 0) return '';
+      let best = slotCodes[0];
+      let bestDist = Math.abs(y - best.y);
+      for (const c of slotCodes) {
+        const dist = Math.abs(y - c.y);
+        if (dist < bestDist) {
+          best = c;
+          bestDist = dist;
+        }
+      }
+      return bestDist <= 65 ? best.code : '';
+    };
+
+    // 4) Görsel satırlardan temiz takvim kayıtları üret
+    for (const vl of visualLines) {
+      const line = vl.text;
+      if (line.length < 4) continue;
+      // Başlık / dipnot satırlarını atla
+      if (/^(TARİH|SINAV TARİHİ|GAZİ ÜNİVERSİTESİ|TOPLAM|\* Sınıflar)/i.test(line)) continue;
+
+      const date = extractDateFromLine(line) || findNearestDate(vl.y);
+      if (!date) continue;
+
+      const inlineTime = extractTimeFromLine(line);
+      const { startTime, endTime } = inlineTime.startTime ? inlineTime : findNearestTime(vl.y, date);
+
+      const { instructor: foundInst, section } = extractInstructorAndSection(line);
+      // Gazi Sayfa 2 formatı: "HACI BEKİR ÖZERKAN 201" veya "BİLGE ZEHRA SERGİ YILMAZ 201, 203, 214"
+      const upperNameMatch = !foundInst
+        ? line.match(/\b([A-ZÇĞİÖŞÜ]{2,}(?:\s+[A-ZÇĞİÖŞÜ]{2,}){1,4})\s+(\d{3}(?:\s*,\s*\d{3})*)\b/)
+        : null;
+      const rawInstructor = foundInst || upperNameMatch?.[1];
+      // "DEKANLIK" gibi kurum adlarını hoca sanma
+      const instructor =
+        rawInstructor && !/^(DEKANLIK|SINIF|DERSLİK|PAZARTESİ|SALI|ÇARŞAMBA|PERŞEMBE|CUMA)$/i.test(rawInstructor.trim())
+          ? rawInstructor.trim()
+          : undefined;
+
+      // Satırdaki tüm ders kodlarını yakala (Sayfa 1'de aynı satırda "MM419 / ME419" veya "MM487 MM5971" olabilir)
+      const inlineCodes = Array.from(
+        line.matchAll(/\b([A-ZÇĞİÖŞÜ]{2,5})\s?[-–]?\s?(\d{3,4}[A-Z]?)\b/g)
+      ).map((m) => `${m[1]}${m[2]}`.toUpperCase());
+
+      if (inlineCodes.length > 0) {
+        for (const code of inlineCodes) {
+          const location =
+            extractLocation(line, code) ||
+            (upperNameMatch?.[2] ? `Derslik ${upperNameMatch[2]}` : undefined);
+          const category = detectCategoryFromText(line, pageCategory);
+          rows.push({
+            id: `row-${Date.now()}-${rowIdx++}`,
+            rawText: line,
+            courseCode: code,
+            courseName: code,
+            date,
+            startTime,
+            endTime,
+            category,
+            instructor,
+            section,
+            location,
+          });
+        }
+      } else if (instructor) {
+        // Satırda ders kodu yok ama hoca+derslik var (Gazi Sayfa 2 birleştirilmiş ders kodu hücresi!)
+        const nearestCode = findNearestCodeInSlot(vl.y, date, startTime || '');
+        if (!nearestCode) continue;
+        const location =
+          extractLocation(line, nearestCode) ||
+          (upperNameMatch?.[2] ? `Derslik ${upperNameMatch[2]}` : undefined);
+        const category = detectCategoryFromText(line, pageCategory);
+        rows.push({
+          id: `row-${Date.now()}-${rowIdx++}`,
+          rawText: `${nearestCode} | ${line}`,
+          courseCode: nearestCode,
+          courseName: nearestCode,
+          date,
+          startTime,
+          endTime,
+          category,
+          instructor,
+          section,
+          location,
+        });
+      }
     }
   }
 
-  return parseLinesToScheduleRows(lines, defaultCategory);
+  return rows;
 }
 
 /**
