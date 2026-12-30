@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Akademik Takvim</string>
+    <string name="title_activity_main">Akademik Takvim</string>
+    <string name="package_name">com.hamza.akademiktakvim</string>
+    <string name="custom_url_scheme">com.hamza.akademiktakvim</string>
+</resources>
