@@ -244,7 +244,15 @@ export function normalizeSnapshot(raw: Partial<AppDataSnapshot>): AppDataSnapsho
       }))
     : [];
 
-  const events: CalendarEvent[] = Array.isArray(raw.events) ? raw.events : [];
+  const rawEvents: CalendarEvent[] = Array.isArray(raw.events) ? raw.events : [];
+  // Birebir aynı ders+kategori+tarih+saat kopyalarını otomatik temizle
+  const seenKeys = new Set<string>();
+  const events: CalendarEvent[] = rawEvents.filter((ev) => {
+    const key = `${(ev.courseCode || ev.title).toLowerCase()}|${ev.category}|${ev.date}|${ev.startTime || ''}`;
+    if (seenKeys.has(key)) return false;
+    seenKeys.add(key);
+    return true;
+  });
 
   return {
     version: 3,

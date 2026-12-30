@@ -8,7 +8,14 @@ import {
   EventCategory,
   ThemeMode,
 } from './types';
-import { loadLocalData, loadSettings, normalizeSnapshot, saveLocalData, saveSettings } from './lib/storage';
+import {
+  loadLocalData,
+  loadSettings,
+  normalizeSnapshot,
+  saveLocalData,
+  saveSettings,
+} from './lib/storage';
+import { mergeImportedEvents } from './lib/importer';
 import {
   addDays,
   buildMonthGrid,
@@ -81,6 +88,13 @@ export function App() {
   const [draggedEventId, setDraggedEventId] = useState<string | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
 
+  // İçe aktarım / bildirim kısa bilgi şeridi
+  const [importToast, setImportToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setImportToast(msg);
+    window.setTimeout(() => setImportToast(null), 5000);
+  };
   // Bulut senkronizasyon durumu
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const pushTimerRef = useRef<number | null>(null);
@@ -418,6 +432,22 @@ export function App() {
       </header>
 
       <main className="max-w-7xl mx-auto px-3 sm:px-5 pt-4 space-y-3.5">
+        {importToast && (
+          <section
+            className="rounded-2xl px-4 py-2.5 text-xs font-semibold border flex items-center justify-between"
+            style={{
+              backgroundColor: 'rgba(5, 150, 105, 0.11)',
+              borderColor: 'rgba(5, 150, 105, 0.30)',
+              color: '#059669',
+            }}
+          >
+            <span>{importToast}</span>
+            <button onClick={() => setImportToast(null)} className="opacity-70 hover:opacity-100 ml-3">
+              ×
+            </button>
+          </section>
+        )}
+
         {/* 1 Gün Öncesi "Yarın bu var, dikkat et!" Uyarı Şeridi */}
         {tomorrowEvents.length > 0 && (
           <section
@@ -818,13 +848,24 @@ export function App() {
         activeTermId={data.activeTermId}
         activeTermName={activeTerm?.name || 'Aktif Dönem'}
         courses={data.courses}
+        existingEvents={data.events}
         onClose={() => setImportModalOpen(false)}
         onImportComplete={(newEvents, updatedCourses) => {
+          const { mergedEvents, addedCount, updatedCount, skippedCount } = mergeImportedEvents(
+            data.events,
+            newEvents
+          );
           updateData((prev) => ({
             ...prev,
             courses: updatedCourses,
-            events: [...prev.events, ...newEvents],
+            events: mergedEvents,
           }));
+          const parts = [
+            addedCount > 0 ? `${addedCount} yeni eklendi` : null,
+            updatedCount > 0 ? `${updatedCount} güncellendi` : null,
+            skippedCount > 0 ? `${skippedCount} zaten güncel (çift kayıt engellendi)` : null,
+          ].filter(Boolean);
+          if (parts.length > 0) showToast(`İçe aktarım tamamlandı: ${parts.join(' · ')}`);
         }}
       />
 

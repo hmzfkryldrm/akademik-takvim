@@ -37,6 +37,7 @@ interface ImportModalProps {
   activeTermId: string;
   activeTermName: string;
   courses: CourseProfile[];
+  existingEvents: CalendarEvent[];
   onClose: () => void;
   onImportComplete: (newEvents: CalendarEvent[], updatedCourses: CourseProfile[]) => void;
 }
@@ -46,6 +47,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   activeTermId,
   activeTermName,
   courses,
+  existingEvents,
   onClose,
   onImportComplete,
 }) => {
@@ -536,6 +538,18 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                   {autoMatched.map((row) => {
                     const checked = selectedAutoIds.has(row.id);
+                    const rowCode = row.courseCode ? normalizeCode(row.courseCode) : '';
+                    const existingMatch = existingEvents.find((ex) => {
+                      if (ex.category !== row.category) return false;
+                      const exCode = ex.courseCode ? normalizeCode(ex.courseCode) : '';
+                      if (rowCode && exCode && rowCode === exCode) return true;
+                      return normalizeText(ex.title).includes(normalizeText(row.courseName));
+                    });
+                    const isIdentical =
+                      existingMatch &&
+                      existingMatch.date === row.date &&
+                      (existingMatch.startTime || '') === (row.startTime || '');
+
                     return (
                       <label
                         key={row.id}
@@ -553,9 +567,24 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                             }}
                           />
                           <div className="truncate">
-                            <div className="font-semibold truncate">
-                              {row.courseCode ? `${row.courseCode} · ` : ''}
-                              {formatEventDisplayTitle(row.courseName, row.category)}
+                            <div className="font-semibold truncate flex items-center gap-1.5">
+                              <span>
+                                {row.courseCode ? `${row.courseCode} · ` : ''}
+                                {formatEventDisplayTitle(row.courseName, row.category)}
+                              </span>
+                              {isIdentical ? (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-500/15 text-slate-500">
+                                  Zaten Güncel
+                                </span>
+                              ) : existingMatch ? (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-600">
+                                  Güncellenecek
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-600">
+                                  Yeni
+                                </span>
+                              )}
                             </div>
                             <div style={{ color: 'var(--text-muted)' }}>
                               {formatReadableDate(row.date)}

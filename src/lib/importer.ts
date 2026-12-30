@@ -535,3 +535,91 @@ export function formatEventDisplayTitle(
 export function createDemoTodayKey(): string {
   return getTodayKey();
 }
+
+export interface MergeImportResult {
+  mergedEvents: import('../types').CalendarEvent[];
+  addedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+}
+
+/**
+ * İçe aktarılan etkinlikleri mevcut takvimle akıllı biçimde birleştirir (Upsert).
+ * Aynı ders + aynı kategori (örn. MM419 + final) zaten varsa çift kayıt oluşturmaz;
+ * tarih/saat/derslik/hoca bilgisini günceller, kullanıcının kişisel notlarını korur.
+ */
+export function mergeImportedEvents(
+  existingEvents: import('../types').CalendarEvent[],
+  incomingEvents: import('../types').CalendarEvent[]
+): MergeImportResult {
+  const result = [...existingEvents];
+  let addedCount = 0;
+  let updatedCount = 0;
+  let skippedCount = 0;
+
+  const findMatchIndex = (inc: import('../types').CalendarEvent): number => {
+    const incCode = inc.courseCode ? normalizeCode(inc.courseCode) : '';
+    const incTitle = normalizeText(inc.title);
+
+    return result.findIndex((ex) => {
+      if (ex.category !== inc.category) return false;
+      const exCode = ex.courseCode ? normalizeCode(ex.courseCode) : '';
+      // 1. Öncelik: Aynı ders ID veya aynı ders kodu + aynı sınav/görev türü
+      if (inc.courseId && ex.courseId && inc.courseId === ex.courseId) return true;
+      if (incCode && exCode && incCode === exCode) return true;
+      // 2. Öncelik: Ders kodu yoksa aynı normalize başlık
+      if (!incCode && !exCode && incTitle === normalizeText(ex.title)) return true;
+      return false;
+    });
+  };
+
+  for (const inc of incomingEvents) {
+    const matchIdx = findMatchIndex(inc);
+    if (matchIdx === -1) {
+      result.push(inc);
+      addedCount++;
+      continue;
+    }
+
+    const prev = result[matchIdx];
+    const unchanged =
+      prev.date === inc.date &&
+      (prev.startTime || '') === (inc.startTime || '') &&
+      (prev.endTime || '') === (inc.endTime || '') &&
+      (prev.location || '') === (inc.location || '') &&
+      (prev.instructor || '') === (inc.instructor || '');
+
+    if (unchanged) {
+      skippedCount++;
+      continue;
+    }
+
+    // Mevcut kaydı güncelle — kullanıcının elle yazdığı özel notları koru
+    const prevIsDefaultNote =
+      !prev.notes ||
+      prev.notes.includes('(Otomatik içe aktarıldı)') ||
+      prev.notes.startsWith('Hoca:');
+    const mergedNotes = prevIsDefaultNote ? inc.notes : prev.notes;
+
+    const mergedTags = Array.from(new Set([...(prev.tags || []), ...(inc.tags || [])]));
+
+    result[matchIdx] = {
+      ...prev,
+      title: inc.title,
+      date: inc.date,
+      startTime: inc.startTime ?? prev.startTime,
+      endTime: inc.endTime ?? prev.endTime,
+      location: inc.location ?? prev.location,
+      instructor: inc.instructor ?? prev.instructor,
+      section: inc.section ?? prev.section,
+      courseId: inc.courseId ?? prev.courseId,
+      courseCode: inc.courseCode ?? prev.courseCode,
+      tags: mergedTags,
+      notes: mergedNotes,
+      updatedAt: new Date().toISOString(),
+    };
+    updatedCount++;
+  }
+
+  return { mergedEvents: result, addedCount, updatedCount, skippedCount };
+}
