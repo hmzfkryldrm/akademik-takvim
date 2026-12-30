@@ -1,5 +1,5 @@
-const CACHE_NAME = 'akademik-takvim-v2';
-const STATIC_ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
+const CACHE_NAME = 'akademik-takvim-v3';
+const STATIC_ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

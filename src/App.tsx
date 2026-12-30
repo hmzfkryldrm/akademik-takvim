@@ -42,7 +42,13 @@ import {
   Sun,
   Moon,
   FileText,
+  Smartphone,
 } from 'lucide-react';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 export function App() {
   const [data, setData] = useState<AppDataSnapshot>(() => loadLocalData());
@@ -78,6 +84,27 @@ export function App() {
   // Bulut senkronizasyon durumu
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const pushTimerRef = useRef<number | null>(null);
+
+  // PWA gerçek uygulama kurulum istemi (Android Chrome / Desktop)
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null);
+    }
+  };
 
   // Tema sınıfını <body> üzerine uygula
   useEffect(() => {
@@ -337,6 +364,18 @@ export function App() {
                 <span className="hidden md:inline">Koyu</span>
               </button>
             </div>
+
+            {installPrompt && (
+              <button
+                onClick={handleInstallApp}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-white inline-flex items-center gap-1.5 shadow-sm hover:opacity-95"
+                style={{ backgroundColor: '#059669' }}
+                title="Telefonunuza veya bilgisayarınıza uygulama olarak kurun"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>Kur</span>
+              </button>
+            )}
 
             <button
               onClick={() => setImportModalOpen(true)}
