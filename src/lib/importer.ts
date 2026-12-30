@@ -19,9 +19,10 @@ const TR_MONTH_MAP: Record<string, number> = {
 
 export function normalizeText(str: string): string {
   return str
+    .replace(/İ/g, 'i')
+    .replace(/I/g, 'i')
     .toLocaleLowerCase('tr-TR')
     .replace(/ı/g, 'i')
-    .replace(/İ/g, 'i')
     .replace(/ğ/g, 'g')
     .replace(/ü/g, 'u')
     .replace(/ş/g, 's')
@@ -30,6 +31,30 @@ export function normalizeText(str: string): string {
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function toInitials(name: string): string {
+  return normalizeText(name)
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('');
+}
+
+function instructorsMatch(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  const na = normalizeText(a);
+  const nb = normalizeText(b);
+  if (!na || !nb) return false;
+  if (na === nb || na.includes(nb) || nb.includes(na)) return true;
+  // Tam ad vs baş harfler (Örn: "Hüseyin Topal" <-> "H.T.")
+  const ia = toInitials(a);
+  const ib = toInitials(b);
+  const compactA = na.replace(/\s+/g, '');
+  const compactB = nb.replace(/\s+/g, '');
+  if (ia.length >= 2 && (ia === compactB || ia === ib)) return true;
+  if (ib.length >= 2 && (ib === compactA || ia === ib)) return true;
+  return false;
 }
 
 export function normalizeCode(code: string): string {
@@ -436,22 +461,32 @@ export function matchScheduleWithUserCourses(
   const autoMatched: ParsedScheduleRow[] = [];
   const ambiguousGroups: AmbiguousCourseGroup[] = [];
 
-  for (const [courseKey, options] of groups.entries()) {
-    if (options.length === 1) {
-      autoMatched.push(options[0]);
+  for (const [courseKey, rawOptions] of groups.entries()) {
+    // 1) Aynı ders + aynı tarih + aynı saat için hocalı/derslikli zengin satır varsa,
+    //    hocasız özet satırları (PDF Sayfa 1 gibi) otomatik ele!
+    const hasAnyInstructor = rawOptions.some((o) => Boolean(o.instructor?.trim()));
+    const cleanedOptions = hasAnyInstructor
+      ? rawOptions.filter((o) => Boolean(o.instructor?.trim()))
+      : rawOptions;
+
+    // 2) Birebir aynı (tarih + saat + hoca + şube) tekrarlarını tekilleştir (daha detaylı/derslikli olanı tut)
+    const dedupMap = new Map<string, ParsedScheduleRow>();
+    for (const opt of cleanedOptions) {
+      const sig = `${opt.date}|${opt.startTime || ''}|${normalizeText(opt.instructor || '')}|${normalizeText(opt.section || '')}`;
+      const existing = dedupMap.get(sig);
+      if (!existing || (!existing.location && opt.location)) {
+        dedupMap.set(sig, opt);
+      }
+    }
+    const options = Array.from(dedupMap.values());
+
+    // Tek seçenek kaldıysa (tek şube / tek hoca veya hocasız tek oturum) hiç sorma!
+    if (options.length <= 1) {
+      if (options[0]) autoMatched.push(options[0]);
       continue;
     }
 
-    // Aynı derse ait birden fazla satır var — farklı hoca/şube/tarih mi kontrol et
-    const distinctSignatures = new Set(
-      options.map((o) => `${o.instructor || ''}|${o.section || ''}|${o.date}|${o.startTime || ''}`)
-    );
-    if (distinctSignatures.size <= 1) {
-      autoMatched.push(options[0]);
-      continue;
-    }
-
-    // Kullanıcının mevcut ders profilinde veya OCR'da bilinen hoca/şube var mı?
+    // 3) Kullanıcının mevcut ders profilinde veya OCR'da bilinen hoca/şube varsa otomatik eşleştir
     const knownProfile = existingProfiles.find(
       (p) => normalizeCode(p.code) === courseKey || normalizeText(p.name) === courseKey
     );
@@ -464,10 +499,10 @@ export function matchScheduleWithUserCourses(
     if (preferredInstructor || preferredSection) {
       const exact = options.filter((o) => {
         const instMatch = preferredInstructor
-          ? normalizeText(o.instructor || '') === normalizeText(preferredInstructor)
+          ? instructorsMatch(o.instructor, preferredInstructor)
           : true;
-        const secMatch = preferredSection
-          ? normalizeText(o.section || '') === normalizeText(preferredSection)
+        const secMatch = preferredSection && o.section
+          ? normalizeText(o.section) === normalizeText(preferredSection)
           : true;
         return instMatch && secMatch;
       });
@@ -477,7 +512,7 @@ export function matchScheduleWithUserCourses(
       }
     }
 
-    // Sistem emin olamadı -> Kullanıcıya sor!
+    // 4) Gerçekten birden fazla farklı hoca/şube varsa kullanıcıya sor!
     ambiguousGroups.push({
       courseKey,
       courseLabel: options[0].courseCode
