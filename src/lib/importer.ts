@@ -124,10 +124,14 @@ export function extractTimeFromLine(line: string): { startTime?: string; endTime
 }
 
 /**
- * Ders kodu yakalar: MM301, MAK 204, FIZ-102, MAT101E vb.
+ * Ders kodu yakalar: MM301, MAK-204, FIZ102, MAT101E vb.
+ * Harf ile rakam arasında boşluk kabul edilmez; böylece "TOPAL 214", "AYLI 201", "ZÜMRÜT 214"
+ * gibi hoca soyadı + derslik numaraları sahte ders kodu sanılmaz.
  */
+const COURSE_CODE_REGEX = /(?<![A-ZÇĞİÖŞÜa-zçğıöşü])([A-ZÇĞİÖŞÜ]{2,5})[-–]?(\d{3,4}[A-Z]?)(?![A-ZÇĞİÖŞÜa-zçğıöşü0-9])/g;
+
 export function extractCourseCode(line: string): string {
-  const m = line.match(/\b([A-ZÇĞİÖŞÜ]{2,5})\s?[-–]?\s?(\d{3,4}[A-Z]?)\b/);
+  const m = line.match(/(?<![A-ZÇĞİÖŞÜa-zçğıöşü])([A-ZÇĞİÖŞÜ]{2,5})[-–]?(\d{3,4}[A-Z]?)(?![A-ZÇĞİÖŞÜa-zçğıöşü0-9])/);
   if (m) return `${m[1]}${m[2]}`.toUpperCase();
   return '';
 }
@@ -251,9 +255,9 @@ export function parseLinesToScheduleRows(lines: string[], defaultCategory: Event
     }
 
     const { instructor: foundInst, section } = extractInstructorAndSection(line);
-    // Tam büyük harfli öğretim üyesi adı tespiti (Gazi PDF derslik listesi formatı: "ÜLKÜ ECE AYLI 201")
+    // Tam büyük harfli öğretim üyesi adı tespiti (Unicode güvenli — Ü/İ/Ö/Ç/Ş/Ğ kırpılmaz)
     const upperNameMatch = !foundInst
-      ? line.match(/\b([A-ZÇĞİÖŞÜ]{2,}(?:\s+[A-ZÇĞİÖŞÜ]{2,}){1,3})\s+(\d{3}(?:\s*,\s*\d{3})*)\b/)
+      ? line.match(/(?<![A-ZÇĞİÖŞÜa-zçğıöşü])([A-ZÇĞİÖŞÜ]{2,}(?:\s+[A-ZÇĞİÖŞÜ]{2,}){1,4})\s+(\d{3}(?:\s*,\s*\d{3})*)(?!\d)/)
       : null;
     const instructor = foundInst || upperNameMatch?.[1];
     const location = extractLocation(line, foundCode || carryCode) || (upperNameMatch?.[2] ? `Derslik ${upperNameMatch[2]}` : undefined);
@@ -429,8 +433,8 @@ export async function parsePdfFile(file: File, defaultCategory: EventCategory): 
       const t = extractTimeFromLine(vl.text).startTime
         ? extractTimeFromLine(vl.text)
         : findNearestTime(vl.y, d);
-      // Satırdaki tüm ders kodlarını bul (ör. "MM303 / ME303" veya tek "MM303")
-      const codeMatches = vl.text.matchAll(/\b([A-ZÇĞİÖŞÜ]{2,5})\s?[-–]?\s?(\d{3,4}[A-Z]?)\b/g);
+      // Satırdaki tüm gerçek ders kodlarını bul (hoca soyadı + oda no hariç)
+      const codeMatches = vl.text.matchAll(COURSE_CODE_REGEX);
       for (const m of codeMatches) {
         const code = `${m[1]}${m[2]}`.toUpperCase();
         // Sadece ders kodu sütunundaysa (veya satırda tekse) ankraj olarak kaydet
@@ -469,9 +473,9 @@ export async function parsePdfFile(file: File, defaultCategory: EventCategory): 
       const { startTime, endTime } = inlineTime.startTime ? inlineTime : findNearestTime(vl.y, date);
 
       const { instructor: foundInst, section } = extractInstructorAndSection(line);
-      // Gazi Sayfa 2 formatı: "HACI BEKİR ÖZERKAN 201" veya "BİLGE ZEHRA SERGİ YILMAZ 201, 203, 214"
+      // Gazi Sayfa 2 formatı (Unicode güvenli — ÜLKÜ ECE AYLI, HACI BEKİR ÖZERKAN vb. kırpılmaz)
       const upperNameMatch = !foundInst
-        ? line.match(/\b([A-ZÇĞİÖŞÜ]{2,}(?:\s+[A-ZÇĞİÖŞÜ]{2,}){1,4})\s+(\d{3}(?:\s*,\s*\d{3})*)\b/)
+        ? line.match(/(?<![A-ZÇĞİÖŞÜa-zçğıöşü])([A-ZÇĞİÖŞÜ]{2,}(?:\s+[A-ZÇĞİÖŞÜ]{2,}){1,4})\s+(\d{3}(?:\s*,\s*\d{3})*)(?!\d)/)
         : null;
       const rawInstructor = foundInst || upperNameMatch?.[1];
       // "DEKANLIK" gibi kurum adlarını hoca sanma
@@ -480,10 +484,10 @@ export async function parsePdfFile(file: File, defaultCategory: EventCategory): 
           ? rawInstructor.trim()
           : undefined;
 
-      // Satırdaki tüm ders kodlarını yakala (Sayfa 1'de aynı satırda "MM419 / ME419" veya "MM487 MM5971" olabilir)
-      const inlineCodes = Array.from(
-        line.matchAll(/\b([A-ZÇĞİÖŞÜ]{2,5})\s?[-–]?\s?(\d{3,4}[A-Z]?)\b/g)
-      ).map((m) => `${m[1]}${m[2]}`.toUpperCase());
+      // Satırdaki tüm gerçek ders kodlarını yakala (bitişik veya tireli)
+      const inlineCodes = Array.from(line.matchAll(COURSE_CODE_REGEX)).map((m) =>
+        `${m[1]}${m[2]}`.toUpperCase()
+      );
 
       if (inlineCodes.length > 0) {
         for (const code of inlineCodes) {
@@ -647,12 +651,17 @@ export function matchScheduleWithUserCourses(
   const ambiguousGroups: AmbiguousCourseGroup[] = [];
 
   for (const [courseKey, rawOptions] of groups.entries()) {
-    // 1) Aynı ders + aynı tarih + aynı saat için hocalı/derslikli zengin satır varsa,
-    //    hocasız özet satırları (PDF Sayfa 1 gibi) otomatik ele!
-    const hasAnyInstructor = rawOptions.some((o) => Boolean(o.instructor?.trim()));
-    const cleanedOptions = hasAnyInstructor
-      ? rawOptions.filter((o) => Boolean(o.instructor?.trim()))
-      : rawOptions;
+    // 1) Yalnızca AYNI (tarih + saat) slotunda hocalı/derslikli zengin satır varsa,
+    //    o slotun hocasız özet satırını (PDF Sayfa 1 gibi) ele; farklı tarih/saatteki oturumu koru!
+    const slotsWithInstructor = new Set(
+      rawOptions
+        .filter((o) => Boolean(o.instructor?.trim()))
+        .map((o) => `${o.date}|${o.startTime || ''}`)
+    );
+    const cleanedOptions = rawOptions.filter((o) => {
+      if (o.instructor?.trim()) return true;
+      return !slotsWithInstructor.has(`${o.date}|${o.startTime || ''}`);
+    });
 
     // 2) Birebir aynı (tarih + saat + hoca + şube) tekrarlarını tekilleştir (daha detaylı/derslikli olanı tut)
     const dedupMap = new Map<string, ParsedScheduleRow>();
