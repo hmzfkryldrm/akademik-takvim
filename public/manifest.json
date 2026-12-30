@@ -2,14 +2,15 @@
   "name": "Akademik Takvim",
   "short_name": "Akademik",
   "description": "Ders, vize/final, proje ve iş takvimlerinizi sürükle-bırak ile yönetin.",
-  "start_url": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#f8fafc",
-  "theme_color": "#1e293b",
+  "background_color": "#f7f6f3",
+  "theme_color": "#b45309",
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
